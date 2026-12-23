@@ -503,4 +503,45 @@ public interface TaskShortcutFactory {
             dismissTaskMenuView(mActivity);
         }
     }
+
+    TaskShortcutFactory LOCK_TASK = new TaskShortcutFactory() {
+        @Override
+        public List<SystemShortcut> getShortcuts(BaseDraggingActivity activity,
+                TaskIdAttributeContainer taskContainer) {
+            return Collections.singletonList(new LockSystemShortcut(activity, taskContainer));
+        }
+
+        @Override
+        public boolean showForSplitscreen() {
+            return true;
+        }
+    };
+
+    class LockSystemShortcut extends SystemShortcut {
+        private final TaskView mTaskView;
+        private final BaseDraggingActivity mActivity;
+
+        public LockSystemShortcut(BaseDraggingActivity activity,
+                TaskIdAttributeContainer taskContainer) {
+            super(RecentsLockedTasksHelper.isTaskViewLocked(taskContainer.getTaskView())
+                            ? R.drawable.ic_recents_unlock
+                            : R.drawable.ic_recents_lock,
+                    RecentsLockedTasksHelper.isTaskViewLocked(taskContainer.getTaskView())
+                            ? R.string.recent_task_option_unlock_app
+                            : R.string.recent_task_option_lock_app,
+                    activity, taskContainer.getItemInfo(), taskContainer.getTaskView());
+            mTaskView = taskContainer.getTaskView();
+            mActivity = activity;
+        }
+
+        @Override
+        public void onClick(View view) {
+            boolean locked = RecentsLockedTasksHelper.toggleLock(mActivity, mTaskView);
+            mTaskView.updateLockBadge();
+            Toast.makeText(mActivity,
+                    locked ? R.string.recents_app_locked : R.string.recents_app_unlocked,
+                    Toast.LENGTH_SHORT).show();
+            dismissTaskMenuView(mActivity);
+        }
+    }
 }

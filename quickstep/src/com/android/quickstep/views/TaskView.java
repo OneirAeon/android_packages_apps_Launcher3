@@ -96,6 +96,7 @@ import com.android.launcher3.util.SplitConfigurationOptions.SplitPositionOption;
 import com.android.launcher3.util.TraceHelper;
 import com.android.launcher3.util.TransformingTouchDelegate;
 import com.android.launcher3.util.ViewPool.Reusable;
+import com.android.quickstep.RecentsLockedTasksHelper;
 import com.android.quickstep.RecentsModel;
 import com.android.quickstep.RemoteAnimationTargets;
 import com.android.quickstep.RemoteTargetGluer.RemoteTargetHandle;
@@ -327,6 +328,7 @@ public class TaskView extends FrameLayout implements Reusable {
     protected Task mTask;
     protected TaskThumbnailView mSnapshotView;
     protected TaskViewIcon mIconView;
+    private ImageView mLockBadge;
     protected final DigitalWellBeingToast mDigitalWellBeingToast;
     protected float mFullscreenProgress;
     private float mGridProgress;
@@ -514,6 +516,7 @@ public class TaskView extends FrameLayout implements Reusable {
         }
         mIconView = (TaskViewIcon) iconViewStub.inflate();
         mIconTouchDelegate = new TransformingTouchDelegate(mIconView.asView());
+        mLockBadge = findViewById(R.id.lock_badge);
     }
 
     @Override
@@ -650,6 +653,39 @@ public class TaskView extends FrameLayout implements Reusable {
                 STAGE_POSITION_UNDEFINED);
         mSnapshotView.bind(task);
         setOrientationState(orientedState);
+        updateLockBadge();
+    }
+
+    /** Updates the visibility of the lock badge icon on this task card. */
+    public void updateLockBadge() {
+        if (mLockBadge == null) {
+            return;
+        }
+        boolean locked = RecentsLockedTasksHelper.isTaskViewLocked(this);
+        mLockBadge.animate().cancel();
+        if (locked) {
+            if (mLockBadge.getVisibility() != View.VISIBLE) {
+                mLockBadge.setVisibility(View.VISIBLE);
+                mLockBadge.setAlpha(0f);
+                mLockBadge.setScaleX(0.6f);
+                mLockBadge.setScaleY(0.6f);
+                mLockBadge.animate()
+                        .alpha(1f)
+                        .scaleX(1f)
+                        .scaleY(1f)
+                        .setDuration(150)
+                        .start();
+            } else {
+                mLockBadge.setAlpha(1f);
+                mLockBadge.setScaleX(1f);
+                mLockBadge.setScaleY(1f);
+            }
+        } else {
+            mLockBadge.setVisibility(View.GONE);
+            mLockBadge.setAlpha(1f);
+            mLockBadge.setScaleX(1f);
+            mLockBadge.setScaleY(1f);
+        }
     }
 
     /**

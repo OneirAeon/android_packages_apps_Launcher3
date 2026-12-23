@@ -67,6 +67,20 @@
         android:importantForAccessibility="no"
         android:src="@drawable/ic_select_windows" />
 
+    <ImageView
+        android:id="@+id/lock_badge"
+        android:layout_width="28dp"
+        android:layout_height="28dp"
+        android:layout_gravity="top|end"
+        android:layout_marginTop="10dp"
+        android:layout_marginEnd="10dp"
+        android:padding="6dp"
+        android:elevation="6dp"
+        android:background="@drawable/recents_lock_badge_bg"
+        android:src="@drawable/ic_recents_lock"
+        android:importantForAccessibility="no"
+        android:visibility="gone" />
+
     <ViewStub
         android:id="@+id/icon"
         android:inflatedId="@id/icon"

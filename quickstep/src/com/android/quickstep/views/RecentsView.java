@@ -177,6 +177,7 @@ import com.android.quickstep.OverviewCommandHelper;
 import com.android.quickstep.RecentsAnimationController;
 import com.android.quickstep.RecentsAnimationTargets;
 import com.android.quickstep.RecentsFilterState;
+import com.android.quickstep.RecentsLockedTasksHelper;
 import com.android.quickstep.RecentsModel;
 import com.android.quickstep.RemoteAnimationTargets;
 import com.android.quickstep.RemoteTargetGluer;
@@ -4085,20 +4086,60 @@ public abstract class RecentsView<ACTIVITY_TYPE extends StatefulActivity<STATE_T
         PendingAnimation anim = new PendingAnimation(duration);
 
         int count = getTaskViewCount();
+        final ArrayList<TaskView> dismissedTaskViews = new ArrayList<>();
+        boolean hasLockedTask = false;
         for (int i = 0; i < count; i++) {
-            addDismissedTaskAnimations(requireTaskViewAt(i), duration, anim);
+            TaskView taskView = requireTaskViewAt(i);
+            if (RecentsLockedTasksHelper.isTaskViewLocked(taskView)) {
+                hasLockedTask = true;
+                continue;
+            }
+            dismissedTaskViews.add(taskView);
+            addDismissedTaskAnimations(taskView, duration, anim);
         }
 
+        final boolean keepLockedTasks = hasLockedTask;
         mPendingAnimation = anim;
         mPendingAnimation.addEndListener(isSuccess -> {
             if (isSuccess) {
-                // Remove all the task views now
-                finishRecentsAnimation(true /* toRecents */, false /* shouldPip */, () -> {
-                    UI_HELPER_EXECUTOR.getHandler().post(
-                            ActivityManagerWrapper.getInstance()::removeAllRecentTasks);
-                    removeTasksViewsAndClearAllButton();
-                    startHome();
-                });
+                if (!keepLockedTasks) {
+                    // Remove all the task views now
+                    finishRecentsAnimation(true /* toRecents */, false /* shouldPip */, () -> {
+                        UI_HELPER_EXECUTOR.getHandler().post(
+                                ActivityManagerWrapper.getInstance()::removeAllRecentTasks);
+                        removeTasksViewsAndClearAllButton();
+                        startHome();
+                    });
+                } else {
+                    final ArrayList<Integer> taskIdsToRemove = new ArrayList<>();
+                    for (TaskView tv : dismissedTaskViews) {
+                        for (int taskId : tv.getTaskIds()) {
+                            if (taskId != -1) {
+                                taskIdsToRemove.add(taskId);
+                            }
+                        }
+                        removeView(tv);
+                    }
+                    if (!taskIdsToRemove.isEmpty()) {
+                        UI_HELPER_EXECUTOR.getHandler().post(() -> {
+                            for (int taskId : taskIdsToRemove) {
+                                ActivityManagerWrapper.getInstance().removeTask(taskId);
+                            }
+                        });
+                    }
+                    onTaskStackUpdated();
+                    int remaining = getTaskViewCount();
+                    for (int i = 0; i < remaining; i++) {
+                        TaskView tv = getTaskViewAt(i);
+                        if (tv != null) {
+                            tv.resetViewTransforms();
+                        }
+                    }
+                    if (remaining > 0) {
+                        setCurrentPage(Math.min(getCurrentPage(), remaining - 1));
+                        snapToPage(getCurrentPage());
+                    }
+                }
             }
             mPendingAnimation = null;
         });

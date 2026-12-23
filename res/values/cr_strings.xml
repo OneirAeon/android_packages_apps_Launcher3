@@ -108,6 +108,10 @@
     <!-- Kill App recents action shortcut -->
     <string name="recent_task_option_kill_app">Kill</string>
     <string name="recents_app_killed">App killed</string>
+    <string name="recent_task_option_lock_app">Lock</string>
+    <string name="recent_task_option_unlock_app">Unlock</string>
+    <string name="recents_app_locked">App locked</string>
+    <string name="recents_app_unlocked">App unlocked</string>
 
     <!-- Taskbar -->
     <string name="pref_allow_phone_taskbar_title">Use taskbar</string>

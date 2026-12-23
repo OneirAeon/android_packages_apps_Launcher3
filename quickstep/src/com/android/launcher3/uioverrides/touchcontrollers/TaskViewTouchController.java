@@ -18,6 +18,8 @@ package com.android.launcher3.uioverrides.touchcontrollers;
 import static com.android.launcher3.AbstractFloatingView.TYPE_TOUCH_CONTROLLER_NO_INTERCEPT;
 import static com.android.launcher3.LauncherAnimUtils.SUCCESS_TRANSITION_PROGRESS;
 import static com.android.launcher3.touch.SingleAxisSwipeDetector.DIRECTION_BOTH;
+import static com.android.launcher3.touch.SingleAxisSwipeDetector.DIRECTION_NEGATIVE;
+import static com.android.launcher3.touch.SingleAxisSwipeDetector.DIRECTION_POSITIVE;
 
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
@@ -25,6 +27,7 @@ import android.os.VibrationEffect;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.animation.Interpolator;
+import android.widget.Toast;
 
 import com.android.app.animation.Interpolators;
 import com.android.launcher3.AbstractFloatingView;
@@ -41,6 +44,7 @@ import com.android.launcher3.util.FlingBlockCheck;
 import com.android.launcher3.util.TouchController;
 import com.android.launcher3.util.VibratorWrapper;
 import com.android.launcher3.views.BaseDragLayer;
+import com.android.quickstep.RecentsLockedTasksHelper;
 import com.android.quickstep.orientation.RecentsPagedOrientationHandler;
 import com.android.quickstep.util.VibrationConstants;
 import com.android.quickstep.views.RecentsView;
@@ -170,20 +174,15 @@ public abstract class TaskViewTouchController<T extends BaseDraggingActivity>
                         int upDirection = mRecentsView.getPagedOrientationHandler()
                                 .getUpDirection(mIsRtl);
 
-                        // The task can be dragged up to dismiss it
-                        mAllowGoingUp = true;
+                        // Locked tasks cannot be swiped up to dismiss; swipe down toggles lock.
+                        boolean isTaskLocked =
+                                RecentsLockedTasksHelper.isTaskViewLocked(mTaskBeingDragged);
+                        mAllowGoingUp = !isTaskLocked;
+                        mAllowGoingDown = true;
 
-                        // The task can be dragged down to open it if:
-                        // - It's the current page
-                        // - We support gestures to enter overview
-                        // - It's the focused task if in grid view
-                        // - The task is snapped
-                        mAllowGoingDown = i == mRecentsView.getCurrentPage()
-                                && DisplayController.getNavigationMode(mActivity).hasGestures
-                                && (!mRecentsView.showAsGrid() || mTaskBeingDragged.isFocusedTask())
-                                && mRecentsView.isTaskInExpectedScrollPosition(i);
-
-                        directionsToDetectScroll = mAllowGoingDown ? DIRECTION_BOTH : upDirection;
+                        int downDirection = (upDirection == DIRECTION_POSITIVE)
+                                ? DIRECTION_NEGATIVE : DIRECTION_POSITIVE;
+                        directionsToDetectScroll = mAllowGoingUp ? DIRECTION_BOTH : downDirection;
                         break;
                     }
                 }
@@ -246,15 +245,14 @@ public abstract class TaskViewTouchController<T extends BaseDraggingActivity>
 
             mEndDisplacement = -secondaryTaskDimension;
         } else {
-            currentInterpolator = Interpolators.ZOOM_IN;
-            pa = mRecentsView.createTaskLaunchAnimation(
-                    mTaskBeingDragged, maxDuration, currentInterpolator);
-
-            // Since the thumbnail is what is filling the screen, based the end displacement on it.
-            View thumbnailView = mTaskBeingDragged.getThumbnail();
-            mTempCords[1] = orientationHandler.getSecondaryDimension(thumbnailView);
-            dl.getDescendantCoordRelativeToSelf(thumbnailView, mTempCords);
-            mEndDisplacement = secondaryLayerDimension - mTempCords[1];
+            // Pull down slightly to toggle lock state, then spring back cleanly on release.
+            currentInterpolator = Interpolators.LINEAR;
+            float pullDistance = Utilities.dpToPx(64f);
+            pa = new PendingAnimation(maxDuration);
+            pa.setFloat(mTaskBeingDragged,
+                    mTaskBeingDragged.getSecondaryDismissTranslationProperty(),
+                    pullDistance * verticalFactor, Interpolators.LINEAR);
+            mEndDisplacement = pullDistance;
         }
         mEndDisplacement *= verticalFactor;
         mCurrentAnimation = pa.createPlaybackController();
@@ -276,6 +274,9 @@ public abstract class TaskViewTouchController<T extends BaseDraggingActivity>
                 mRecentsView.getPagedOrientationHandler();
         if (mCurrentAnimation == null) {
             reInitAnimationController(orientationHandler.isGoingUp(startDisplacement, mIsRtl));
+            if (mCurrentAnimation == null) {
+                return;
+            }
             mDisplacementShift = 0;
         } else {
             mDisplacementShift = mCurrentAnimation.getProgressFraction() / mProgressMultiplier;
@@ -287,7 +288,7 @@ public abstract class TaskViewTouchController<T extends BaseDraggingActivity>
 
     @Override
     public boolean onDrag(float displacement) {
-        if (!mDraggingEnabled) return true;
+        if (!mDraggingEnabled || mCurrentAnimation == null) return true;
 
         RecentsPagedOrientationHandler orientationHandler =
                 mRecentsView.getPagedOrientationHandler();
@@ -357,9 +358,15 @@ public abstract class TaskViewTouchController<T extends BaseDraggingActivity>
         boolean goingUp = orientationHandler.isGoingUp(velocity, mIsRtl);
         float progress = mCurrentAnimation.getProgressFraction();
         float interpolatedProgress = mCurrentAnimation.getInterpolatedProgress();
-        if (fling) {
+        final boolean shouldToggleLock;
+        if (!mCurrentAnimationIsGoingUp) {
+            shouldToggleLock = fling ? !goingUp : interpolatedProgress > SUCCESS_TRANSITION_PROGRESS;
+            goingToEnd = false;
+        } else if (fling) {
+            shouldToggleLock = false;
             goingToEnd = goingUp == mCurrentAnimationIsGoingUp;
         } else {
+            shouldToggleLock = false;
             goingToEnd = interpolatedProgress > SUCCESS_TRANSITION_PROGRESS;
         }
         long animationDuration = BaseSwipeDetector.calculateDuration(
@@ -376,7 +383,15 @@ public abstract class TaskViewTouchController<T extends BaseDraggingActivity>
         mCurrentAnimation.setEndAction(this::clearState);
         mCurrentAnimation.startWithVelocity(mActivity, goingToEnd, Math.abs(velocity),
                 mEndDisplacement, animationDuration);
-        if (goingUp && goingToEnd && !mIsDismissHapticRunning) {
+        if (shouldToggleLock && mTaskBeingDragged != null) {
+            boolean locked = RecentsLockedTasksHelper.toggleLock(mActivity, mTaskBeingDragged);
+            mTaskBeingDragged.updateLockBadge();
+            VibratorWrapper.INSTANCE.get(mActivity).vibrate(TASK_DISMISS_VIBRATION_PRIMITIVE,
+                    TASK_DISMISS_VIBRATION_PRIMITIVE_SCALE, TASK_DISMISS_VIBRATION_FALLBACK);
+            Toast.makeText(mActivity,
+                    locked ? R.string.recents_app_locked : R.string.recents_app_unlocked,
+                    Toast.LENGTH_SHORT).show();
+        } else if (goingUp && goingToEnd && !mIsDismissHapticRunning) {
             VibratorWrapper.INSTANCE.get(mActivity).vibrate(TASK_DISMISS_VIBRATION_PRIMITIVE,
                     TASK_DISMISS_VIBRATION_PRIMITIVE_SCALE, TASK_DISMISS_VIBRATION_FALLBACK);
             mIsDismissHapticRunning = true;

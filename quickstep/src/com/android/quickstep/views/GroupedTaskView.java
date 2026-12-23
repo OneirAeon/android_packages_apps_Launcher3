@@ -125,6 +125,7 @@ public class GroupedTaskView extends TaskView {
         mTaskIdAttributeContainer[0].setStagePosition(
                 SplitConfigurationOptions.STAGE_POSITION_TOP_OR_LEFT);
         mSnapshotView2.bind(secondary);
+        updateLockBadge();
         mSplitBoundsConfig = splitBoundsConfig;
         if (mSplitBoundsConfig == null) {
             return;
