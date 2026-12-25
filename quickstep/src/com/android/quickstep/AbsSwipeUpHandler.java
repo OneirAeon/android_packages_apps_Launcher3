@@ -130,6 +130,7 @@ import com.android.quickstep.util.AnimatorControllerWithResistance;
 import com.android.quickstep.util.InputConsumerProxy;
 import com.android.quickstep.util.InputProxyHandlerFactory;
 import com.android.quickstep.util.MotionPauseDetector;
+import com.android.quickstep.util.RecentsFreeformGestureHelper;
 import com.android.quickstep.util.RecentsOrientedState;
 import com.android.quickstep.util.RectFSpringAnim;
 import com.android.quickstep.util.StaggeredWorkspaceAnim;
@@ -312,6 +313,9 @@ public abstract class AbsSwipeUpHandler<T extends StatefulActivity<S>,
     private boolean mLogDirectionUpOrLeft = true;
     private boolean mIsLikelyToStartNewTask;
     private boolean mIsInAllAppsRegion;
+    private boolean mFreeformGestureArmed;
+    private boolean mLaunchFreeformOnHome;
+    @Nullable private TopTaskTracker.CachedTaskInfo mPendingFreeformTask;
 
     private final long mTouchTimeMs;
     private long mLauncherFrameDrawnTime;
@@ -903,8 +907,15 @@ public abstract class AbsSwipeUpHandler<T extends StatefulActivity<S>,
             }
         }
 
+        final boolean freeformArmed = shouldArmFreeformGesture();
+        if (freeformArmed != mFreeformGestureArmed) {
+            mFreeformGestureArmed = freeformArmed;
+            VibratorWrapper.INSTANCE.get(mContext).vibrate(OVERVIEW_HAPTIC);
+            RecentsFreeformGestureHelper.updateIndicator(mActivity, freeformArmed);
+        }
+
         float threshold = LauncherPrefs.get(mContext).get(ALL_APPS_OVERVIEW_THRESHOLD) / 100f;
-        setIsInAllAppsRegion(mCurrentShift.value >= threshold);
+        setIsInAllAppsRegion(!mFreeformGestureArmed && mCurrentShift.value >= threshold);
         updateSysUiFlags(mCurrentShift.value);
         applyScrollAndTransform();
 
@@ -921,6 +932,23 @@ public abstract class AbsSwipeUpHandler<T extends StatefulActivity<S>,
                 isKeyboardTaskFocusPending()
                         ? 1f : Math.max(mCurrentShift.value, getScaleProgressDueToScroll()),
                 mDragLengthFactor);
+    }
+
+    private boolean shouldArmFreeformGesture() {
+        if (!RecentsFreeformGestureHelper.isEnabled(mContext)
+                || !mDeviceState.isFullyGesturalNavMode()
+                || mIsSwipeForSplit
+                || mGestureState.isHandlingAtomicEvent()
+                || mDp == null
+                || mDp.heightPx <= 0) {
+            return false;
+        }
+        if (!RecentsFreeformGestureHelper.canTriggerForTask(mGestureState.getRunningTask())) {
+            return false;
+        }
+        float thresholdPx = mDp.heightPx
+                * RecentsFreeformGestureHelper.getThresholdFraction(mContext);
+        return mCurrentDisplacement >= thresholdPx;
     }
 
     /**
@@ -1379,8 +1407,20 @@ public abstract class AbsSwipeUpHandler<T extends StatefulActivity<S>,
             float endVelocityPxPerMs, boolean isFling, PointF velocityPxPerMs, boolean isCancel) {
         long duration = MAX_SWIPE_DURATION;
         float currentShift = mCurrentShift.value;
-        final GestureEndTarget endTarget = calculateEndTarget(
-                velocityPxPerMs, endVelocityPxPerMs, isFling, isCancel);
+        final boolean triggerFreeform = mFreeformGestureArmed && !isCancel;
+        if (mFreeformGestureArmed) {
+            mFreeformGestureArmed = false;
+            RecentsFreeformGestureHelper.hideIndicator(mActivity);
+        }
+        final GestureEndTarget endTarget;
+        if (triggerFreeform) {
+            mLaunchFreeformOnHome = true;
+            mPendingFreeformTask = mGestureState.getRunningTask();
+            endTarget = HOME;
+        } else {
+            endTarget = calculateEndTarget(
+                    velocityPxPerMs, endVelocityPxPerMs, isFling, isCancel);
+        }
         // Set the state, but don't notify until the animation completes
         mGestureState.setEndTarget(endTarget, false /* isAtomic */);
         mAnimationFactory.setEndTarget(endTarget);
@@ -1602,9 +1642,10 @@ public abstract class AbsSwipeUpHandler<T extends StatefulActivity<S>,
             HomeAnimationFactory homeAnimFactory =
                     createHomeAnimationFactory(cookies, duration, isTranslucent, appCanEnterPip,
                             runningTaskTarget);
-            SwipePipToHomeAnimator swipePipToHomeAnimator = !mIsSwipeForSplit && appCanEnterPip
-                    ? createWindowAnimationToPip(homeAnimFactory, runningTaskTarget, start)
-                    : null;
+            SwipePipToHomeAnimator swipePipToHomeAnimator =
+                    !mIsSwipeForSplit && !mLaunchFreeformOnHome && appCanEnterPip
+                            ? createWindowAnimationToPip(homeAnimFactory, runningTaskTarget, start)
+                            : null;
             mIsSwipingPipToHome = swipePipToHomeAnimator != null;
             final RectFSpringAnim[] windowAnim;
             if (mIsSwipingPipToHome) {
@@ -2004,6 +2045,12 @@ public abstract class AbsSwipeUpHandler<T extends StatefulActivity<S>,
                 ActiveGestureErrorDetector.GestureEvent.CANCEL_CURRENT_ANIMATION);
         mCanceled = true;
         mCurrentShift.cancelAnimation();
+        if (mFreeformGestureArmed) {
+            mFreeformGestureArmed = false;
+            RecentsFreeformGestureHelper.hideIndicator(mActivity);
+        }
+        mLaunchFreeformOnHome = false;
+        mPendingFreeformTask = null;
 
         // Cleanup when switching handlers
         mInputConsumerProxy.unregisterOnTouchDownCallback();
@@ -2016,6 +2063,10 @@ public abstract class AbsSwipeUpHandler<T extends StatefulActivity<S>,
     private void invalidateHandler() {
         mInputConsumerProxy.destroy();
         mTaskAnimationManager.setLiveTileCleanUpHandler(null);
+        if (mFreeformGestureArmed) {
+            mFreeformGestureArmed = false;
+            RecentsFreeformGestureHelper.hideIndicator(mActivity);
+        }
         mInputConsumerProxy.unregisterOnTouchDownCallback();
         endRunningWindowAnim(false /* cancel */);
 
@@ -2169,6 +2220,17 @@ public abstract class AbsSwipeUpHandler<T extends StatefulActivity<S>,
     }
 
     private void finishCurrentTransitionToHome() {
+        if (mLaunchFreeformOnHome) {
+            mLaunchFreeformOnHome = false;
+            final TopTaskTracker.CachedTaskInfo taskToFreeform = mPendingFreeformTask;
+            mPendingFreeformTask = null;
+            if (taskToFreeform != null) {
+                mStateCallback.runOnceAtState(STATE_CURRENT_TASK_FINISHED, () ->
+                        MAIN_EXECUTOR.getHandler().postDelayed(() ->
+                                RecentsFreeformGestureHelper.launchTaskInFreeform(
+                                        mContext, taskToFreeform), 80L));
+            }
+        }
         if (!hasTargets() || mRecentsAnimationController == null) {
             // If there are no targets or the animation not started, then there is nothing to finish
             mStateCallback.setStateOnUiThread(STATE_CURRENT_TASK_FINISHED);

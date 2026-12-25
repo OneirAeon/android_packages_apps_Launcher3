@@ -222,6 +222,11 @@ public class TopTaskTracker extends ISplitScreenListener.Stub implements TaskSta
             return mTopTask == null ? INVALID_TASK_ID : mTopTask.taskId;
         }
 
+        @Nullable
+        public RunningTaskInfo getTopTask() {
+            return mTopTask;
+        }
+
         /**
          * Returns true if the root of the task chooser activity
          */
