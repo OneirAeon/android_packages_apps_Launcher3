@@ -119,8 +119,9 @@ public final class RecentsFreeformGestureHelper {
                 BaseDragLayer.LayoutParams lp = new BaseDragLayer.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT);
-                lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+                lp.gravity = Gravity.TOP | Gravity.END;
                 lp.topMargin = getStatusBarInset(dragLayer) + Math.round(Utilities.dpToPx(20f));
+                lp.setMarginEnd(Math.round(Utilities.dpToPx(20f)));
                 lp.ignoreInsets = true;
                 dragLayer.addView(pill, lp);
                 pill.setAlpha(0f);
